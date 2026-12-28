@@ -1,0 +1,16 @@
+prepare_source(runit g-pape/runit 0735b3f0ffb1bca58e9aadf5016b6172c47e9c69 src/runit.c)
+set(port "${CMAKE_CURRENT_BINARY_DIR}/port")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS edos.patch)
+foreach(f runit.c runsvdir.c)
+    configure_file("upstream/src/${f}" "${port}/src/${f}" COPYONLY)
+endforeach()
+execute_process(COMMAND patch -s -p1 -i "${CMAKE_CURRENT_SOURCE_DIR}/edos.patch"
+    WORKING_DIRECTORY "${port}" COMMAND_ERROR_IS_FATAL ANY)
+foreach(program runit runsvdir)
+    string(TOUPPER "${program}" exe)
+    add_executable(${exe}.EXE "${port}/src/${program}.c" src/platform.c
+        upstream/src/wait_nohang.c upstream/src/wait_pid.c)
+    target_include_directories(${exe}.EXE PRIVATE include upstream/src)
+    target_link_libraries(${exe}.EXE PRIVATE musl-init)
+    add_dependencies(${exe}.EXE host-tcc)
+endforeach()

@@ -1,0 +1,2 @@
+# One-time initialization. Run commands synchronously here.
+echo Starting EFI64-DOS services

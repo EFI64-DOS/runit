@@ -1,0 +1,843 @@
+--- a/src/runit.c
++++ b/src/runit.c
+@@ -1,192 +1,41 @@
+-#include <sys/types.h>
+-#include <sys/reboot.h>
+-#include <sys/ioctl.h>
+-#include <sys/stat.h>
+-#include <signal.h>
+-#include <unistd.h>
+-#include <fcntl.h>
+-#include "runit.h"
+-#include "sig.h"
+-#include "strerr.h"
+-#include "error.h"
+-#include "iopause.h"
+-#include "coe.h"
+-#include "ndelay.h"
+-#include "wait.h"
+-#include "open.h"
+-#include "reboot_system.h"
++#include "platform.h"
+ 
+-/* #define DEBUG */
+-
+-#define INFO "- runit: "
+-#define WARNING "- runit: warning: "
+-#define FATAL "- runit: fatal: "
++static int control(int argc,char **argv,char **env) {
++    if (argc!=2 || getuid()) return 100;
++    if (!strcmp(argv[1],"reboot")) return syscall(SYS_INIT,1)<0;
++    if (strcmp(argv[1],"console")) return 100;
++    int login=syscall(SYS_INIT,0);
++    if (login<0 || chdir("/")) return 111;
++    char *args[]={login?"/bin/LOGIN.EXE":"/bin/sh.exe",NULL};
++    execve(args[0],args,env);
++    logline(FATAL,"cannot start ",args[0]);
++    return 111;
++}
+ 
+ const char * const stage[3] ={
+   "/etc/runit/1",
+   "/etc/runit/2",
+   "/etc/runit/3" };
+ 
+-int selfpipe[2];
+-int sigc =0;
+-int sigi =0;
+-int sigp =0;
+-
+-void sig_cont_handler (int unused) {
+-  sigc++;
+-  write(selfpipe[1], "", 1);
+-}
+-void sig_int_handler (int unused) {
+-  sigi++;
+-  write(selfpipe[1], "", 1);
+-}
+-void sig_pwr_handler (int unused) {
+-  sigp++;
+-  write(selfpipe[1], "", 1);
+-}
+-void sig_child_handler (int unused) { write(selfpipe[1], "", 1); }
+-
+-void sync_if_needed() {
+-  struct stat s;
+-  if (stat(NOSYNC, &s) == -1) sync();
+-}
+-
+-int main (int argc, const char * const *argv, char * const *envp) {
+-  const char * prog[2];
+-  int pid, pid2;
+-  int wstat;
+-  int st;
+-  iopause_fd x;
+-#ifndef IOPAUSE_POLL
+-  fd_set rfds;
+-  struct timeval t;
+-#endif
+-  char ch;
+-  int ttyfd;
+-  struct stat s;
+-
+-  if (getpid() != 1) strerr_die2x(111, FATAL, "must be run as process no 1.");
+-  setsid();
+-
+-  sig_block(sig_alarm);
+-  sig_block(sig_child);
+-  sig_catch(sig_child, sig_child_handler);
+-  sig_block(sig_cont);
+-  sig_catch(sig_cont, sig_cont_handler);
+-  sig_block(sig_hangup);
+-  sig_block(sig_int);
+-  sig_catch(sig_int, sig_int_handler);
+-  sig_block(sig_pwr);
+-  sig_catch(sig_pwr, sig_pwr_handler);
+-  sig_block(sig_pipe);
+-  sig_block(sig_term);
+-
+-  /* console */
+-  if ((ttyfd =open_write("/dev/console")) != -1) {
+-    dup2(ttyfd, 0); dup2(ttyfd, 1); dup2(ttyfd, 2);
+-    if (ttyfd > 2) close(ttyfd);
+-  }
+-
+-  /* create selfpipe */
+-  while (pipe(selfpipe) == -1) {
+-    strerr_warn2(FATAL, "unable to create selfpipe, pausing: ", &strerr_sys);
+-    sleep(5);
+-  }
+-  coe(selfpipe[0]);
+-  coe(selfpipe[1]);
+-  ndelay_on(selfpipe[0]);
+-  ndelay_on(selfpipe[1]);
+-
+-#ifdef RB_DISABLE_CAD
+-  /* activate ctrlaltdel handling, glibc, dietlibc */
+-  if (RB_DISABLE_CAD == 0) reboot_system(0);
+-#endif
+-
+-  strerr_warn3(INFO, "$Id: 08c1af6d36a9e1b1b023ea3068d0e0455b7b0947 $",
+-               ": booting.", 0);
+-
+-  /* runit */
++int main(int argc,char **argv,char **envp) {
++  int st,pid,wstat;
++  if (getpid()!=1) return control(argc,argv,envp);
++  logline(INFO,"PID 1 (musl)","");
+   for (st =0; st < 3; st++) {
+-    /* if (st == 2) logwtmp("~", "reboot", ""); */
++    if (st==2) { syscall(SYS_INIT,3); sleep(1); }
+     while ((pid =fork()) == -1) {
+-      strerr_warn4(FATAL, "unable to fork for \"", stage[st], "\" pausing: ",
+-                   &strerr_sys);
++      logline(FATAL,"unable to fork for ",stage[st]);
+       sleep(5);
+     }
+     if (!pid) {
+-      /* child */
+-      prog[0] =stage[st];
+-      prog[1] =0;
+-
+-      /* stage 1 gets full control of console */
+-      if (st == 0) {
+-        if ((ttyfd =open("/dev/console", O_RDWR)) != -1) {
+-#ifdef TIOCSCTTY 
+-          ioctl(ttyfd, TIOCSCTTY, (char *)0);
+-#endif
+-          dup2(ttyfd, 0);
+-          if (ttyfd > 2) close(ttyfd);
+-        }
+-        else
+-          strerr_warn2(WARNING, "unable to open /dev/console: ", &strerr_sys);
+-      }
+-      else
+-        setsid();
+-
+-      sig_unblock(sig_alarm);
+-      sig_unblock(sig_child);
+-      sig_uncatch(sig_child);
+-      sig_unblock(sig_cont);
+-      sig_uncatch(sig_cont);
+-      sig_unblock(sig_hangup);
+-      sig_unblock(sig_int);
+-      sig_uncatch(sig_int);
+-      sig_unblock(sig_pipe);
+-      sig_unblock(sig_pwr);
+-      sig_uncatch(sig_pwr);
+-      sig_unblock(sig_term);
+-            
++      if (setpgid(0,0) || (st!=1 && syscall(SYS_INIT,4)<0)) _exit(111);
+       strerr_warn3(INFO, "enter stage: ", stage[st], 0);
+-      execve(*prog, (char *const *)prog, envp);
+-      strerr_die4sys(0, FATAL, "unable to start child: ", stage[st], ": ");
++      shell(stage[st],envp);
+     }
+-
+-    x.fd =selfpipe[0];
+-    x.events =IOPAUSE_READ;
+     for (;;) {
+-      int child;
+-
+-      sig_unblock(sig_child);
+-      sig_unblock(sig_cont);
+-      sig_unblock(sig_int);
+-      sig_unblock(sig_pwr);
+-#ifdef IOPAUSE_POLL
+-      poll(&x, 1, 14000);
+-#else
+-      t.tv_sec =14; t.tv_usec =0;
+-      FD_ZERO(&rfds);
+-      FD_SET(x.fd, &rfds);
+-      select(x.fd +1, &rfds, (fd_set*)0, (fd_set*)0, &t);
+-#endif
+-      sig_block(sig_cont);
+-      sig_block(sig_child);
+-      sig_block(sig_int);
+-      sig_block(sig_pwr);
+-      
+-      while (read(selfpipe[0], &ch, 1) == 1) {}
+-      while ((child =wait_nohang(&wstat)) > 0)
+-        if (child == pid) break;
+-      if (child == -1) {
+-        strerr_warn2(WARNING, "wait_nohang, pausing: ", &strerr_sys);
+-        sleep(5);
+-      }
+-
+-      /* reget stderr */
+-      if ((ttyfd =open_write("/dev/console")) != -1) {
+-        dup2(ttyfd, 2);
+-        if (ttyfd > 2) close(ttyfd);
+-      }
+-
++      // Also collect orphaned grandchildren while a stage is running.
++      int child=waitpid(-1,&wstat,0);
++      if (child<0) { sleep(1); continue; }
+       if (child == pid) {
+         if (wait_crashed(wstat) || (wait_exitcode(wstat) != 0)) {
+           if (wait_crashed(wstat))
+@@ -203,9 +52,9 @@
+             }
+           if (st == 1)
+             /* this is stage 2 */
+-            if (wait_crashed(wstat) || (wait_exitcode(wstat) == 111)) {
++            if (!syscall(SYS_INIT,2)) {
+               strerr_warn2(WARNING, "killing all processes in stage 2...", 0);
+-              kill(-pid, 9);
++              syscall(SYS_INIT,3);
+               sleep(5);
+               strerr_warn2(WARNING, "restarting.", 0);
+               st--;
+@@ -215,170 +64,8 @@
+         strerr_warn3(INFO, "leave stage: ", stage[st], 0);
+         break;
+       }
+-      if (child != 0) {
+-        /* collect terminated children */
+-        write(selfpipe[1], "", 1);
+-        continue;
+-      }
+-
+-      /* sig? */
+-      if (!sigc && !sigi && !sigp) {
+-#ifdef DEBUG
+-        strerr_warn2(WARNING, "poll: ", &strerr_sys);
+-#endif
+-        continue;
+-      }
+-      if (st != 1) {
+-        strerr_warn2(WARNING, "signals only work in stage 2.", 0);
+-        sigc =sigi =sigp =0;
+-        continue;
+-      }
+-      if (sigi && (stat(CTRLALTDEL, &s) != -1) && (s.st_mode & S_IXUSR)) {
+-        strerr_warn2(INFO, "ctrl-alt-del request...", 0);
+-        prog[0] =CTRLALTDEL; prog[1] =0;
+-        while ((pid2 =fork()) == -1) {
+-          strerr_warn4(FATAL, "unable to fork for \"", CTRLALTDEL,
+-                       "\" pausing: ", &strerr_sys);
+-          sleep(5);
+-        }
+-        if (!pid2) {
+-          /* child */
+-          strerr_warn3(INFO, "enter stage: ", prog[0], 0);
+-          execve(*prog, (char *const *) prog, envp);
+-          strerr_die4sys(0, FATAL, "unable to start child: ", prog[0], ": ");
+-        }
+-        if (wait_pid(&wstat, pid2) == -1)
+-          strerr_warn2(FATAL, "wait_pid: ", &strerr_sys);
+-        if (wait_crashed(wstat))
+-          strerr_warn3(WARNING, "child crashed: ", CTRLALTDEL, 0);
+-        strerr_warn3(INFO, "leave stage: ", prog[0], 0);
+-        sigi =0;
+-        sigc++;
+-      }
+-      if (sigp && (stat(PWRFAIL, &s) != -1) && (s.st_mode & S_IXUSR)) {
+-        strerr_warn2(INFO, "powerfail event...", 0);
+-        prog[0] =PWRFAIL; prog[1] =0;
+-        while ((pid2 =fork()) == -1) {
+-          strerr_warn4(FATAL, "unable to fork for \"", PWRFAIL,
+-                       "\" pausing: ", &strerr_sys);
+-          sleep(5);
+-        }
+-        if (!pid2) {
+-          /* child */
+-          strerr_warn3(INFO, "enter stage: ", prog[0], 0);
+-          execve(*prog, (char *const *) prog, envp);
+-          strerr_die4sys(0, FATAL, "unable to start child: ", prog[0], ": ");
+-        }
+-        if (wait_pid(&wstat, pid2) == -1)
+-          strerr_warn2(FATAL, "wait_pid: ", &strerr_sys);
+-        if (wait_crashed(wstat))
+-          strerr_warn3(WARNING, "child crashed: ", PWRFAIL, 0);
+-        strerr_warn3(INFO, "leave stage: ", prog[0], 0);
+-        sigp =0;
+-        sigc++;
+-      }
+-      if (sigc && (stat(STOPIT, &s) != -1) && (s.st_mode & S_IXUSR)) {
+-        int i;
+-        /* unlink(STOPIT); */
+-        chmod(STOPIT, 0);
+-
+-        /* kill stage 2 */
+-#ifdef DEBUG
+-        strerr_warn2(WARNING, "sending sigterm...", 0);
+-#endif
+-        kill(pid, sig_term);
+-        i =0;
+-        while (i < 5) {
+-          if ((child =wait_nohang(&wstat)) == pid) {
+-#ifdef DEBUG
+-            strerr_warn2(WARNING, "stage 2 terminated.", 0);
+-#endif
+-            pid =0;
+-            break;
+-          }
+-          if (child) continue;
+-          if (child == -1) 
+-            strerr_warn2(WARNING, "wait_nohang: ", &strerr_sys);
+-#ifdef DEBUG
+-          strerr_warn2(WARNING, "waiting...", 0);
+-#endif
+-          sleep(1);
+-          i++;
+-        }
+-        if (pid) {
+-          /* still there */
+-          strerr_warn2(WARNING,
+-                       "stage 2 not terminated, sending sigkill...", 0);
+-          kill(pid, 9);
+-          if (wait_pid(&wstat, pid) == -1)
+-            strerr_warn2(WARNING, "wait_pid: ", &strerr_sys);
+-        }
+-        sigc =0;
+-        strerr_warn3(INFO, "leave stage: ", stage[st], 0);
+-
+-        /* enter stage 3 */
+-        break;
+-      }
+-      sigc =sigi =sigp =0;
+-#ifdef DEBUG
+-      strerr_warn2(WARNING, "no request.", 0);
+-#endif
+     }
+   }
+-
+-  /* reget stderr */
+-  if ((ttyfd =open_write("/dev/console")) != -1) {
+-    dup2(ttyfd, 2);
+-    if (ttyfd > 2) close(ttyfd);
+-  }
+-
+-#ifdef RB_AUTOBOOT
+-  /* fallthrough stage 3 */
+-  strerr_warn2(INFO, "sending KILL signal to all processes...", 0);
+-  kill(-1, SIGKILL);
+-
+-  pid =fork();
+-  switch (pid) {
+-  case  0:
+-  case -1:
+-  if ((stat(REBOOT, &s) != -1) && (s.st_mode & S_IXUSR)) {
+-    strerr_warn2(INFO, "system reboot.", 0);
+-    sync_if_needed();
+-    reboot_system(RB_AUTOBOOT);
+-  }
+-  else {
+-#ifdef RB_POWER_OFF
+-    strerr_warn2(INFO, "power off...", 0);
+-    sync_if_needed();
+-    reboot_system(RB_POWER_OFF);
+-    sleep(2);
+-#endif
+-#ifdef RB_HALT_SYSTEM
+-    strerr_warn2(INFO, "system halt.", 0);
+-    sync_if_needed();
+-    reboot_system(RB_HALT_SYSTEM);
+-#else
+-#ifdef RB_HALT
+-    strerr_warn2(INFO, "system halt.", 0);
+-    sync_if_needed();
+-    reboot_system(RB_HALT);
+-#else
+-    strerr_warn2(INFO, "system reboot.", 0);
+-    sync_if_needed();
+-    reboot_system(RB_AUTOBOOT);
+-#endif
+-#endif
+-  }
+-  if (pid == 0) _exit(0);
+-  break;
+-  default:
+-  sig_unblock(sig_child);
+-  while (wait_pid(0, pid) == -1);
+-  }
+-#endif
+-
+-  for (;;) sig_pause();
+-  /* not reached */
+-  strerr_die2x(0, INFO, "exit.");
+-  return(0);
++  syscall(SYS_REBOOT);
++  for (;;) sleep(60);
+ }
+--- a/src/runsvdir.c
++++ b/src/runsvdir.c
+@@ -1,387 +1,98 @@
+-#include "runit.h"
+-#include "hasinotify.h"
+-#ifdef HASINOTIFY
+-#include <sys/inotify.h>
+-#include <limits.h>
+-#endif
+-#include <sys/types.h>
+-#include <sys/stat.h>
+-#include <unistd.h>
+-#include <signal.h>
+-#include "direntry.h"
+-#include "strerr.h"
+-#include "error.h"
+-#include "wait.h"
+-#include "env.h"
+-#include "open.h"
+-#include "pathexec.h"
+-#include "fd.h"
+-#include "byte.h"
+-#include "str.h"
+-#include "coe.h"
+-#include "iopause.h"
+-#include "sig.h"
+-#include "ndelay.h"
++#include "platform.h"
+ 
+-#define USAGE " [-P] dir"
+-#define VERSION "$Id: 2d060151a6bc101d743fde7e9038195b9f3c5ab3 $"
+-
+-#define MAXSERVICES 1000
+-
+-char *progname;
+-char *svdir;
+-unsigned long dev =0;
+-unsigned long ino =0;
+-struct {
+-  unsigned long dev;
+-  unsigned long ino;
++// EDOS has a bounded process table and a name-based directory snapshot.
++// Supervise scripts directly, one process group per service.
++#define MAXSERVICES 24
++static struct {
++  char name[57];
+   int pid;
+   int isgone;
+ } sv[MAXSERVICES];
+-int svnum =0;
+-int check =1;
+-int selfpipe[2];
+-char *rplog =0;
+-int rploglen;
+-int logpipe[2];
+-#ifdef HASINOTIFY
+-#define INBUFSIZE (sizeof(struct inotify_event) +NAME_MAX +1 > BUFSIZE ? \
+-                   sizeof(struct inotify_event) +NAME_MAX +1 : BUFSIZE)
+-#define IONUM 2
+-int watch[3];
+-#else
+-#define INBUFSIZE BUFSIZE
+-#define IONUM 1
+-#endif
+-char inbuf[INBUFSIZE];
+-iopause_fd io[IONUM +1];
+-struct taia stamplog;
+-int exitsoon =0;
+-int pgrp =0;
++static int svnum;
++static char names[128][256];
++static char **environment;
+ 
+-void usage () { strerr_die4x(1, "usage: ", progname, USAGE, "\n"); }
+-void fatal(char *m1, char *m2) {
+-  strerr_die6sys(100, "runsvdir ", svdir, ": fatal: ", m1, m2, ": ");
++static int enabled(const char *name) {
++  char path[64];
++  size_t len=strlen(name);
++  if (!len || len>56 || *name=='.') return 0;
++  memcpy(path,name,len);
++  memcpy(path+len,"/run",5);
++  if (!exists(path)) return 0;
++  memcpy(path+len,"/down",6);
++  return !exists(path);
+ }
+-void warn(char *m1, char *m2) {
+-  strerr_warn6("runsvdir ", svdir, ": warning: ", m1, m2, ": ", &strerr_sys);
+-}
+-void warn3x(char *m1, char *m2, char *m3) {
+-  strerr_warn6("runsvdir ", svdir, ": warning: ", m1, m2, m3, 0);
+-}
+-void s_term(int unused) { exitsoon =1; write(selfpipe[1], "", 1); }
+-void s_hangup(int unused) { exitsoon =2; write(selfpipe[1], "", 1); }
+-void s_child(int unused) { write(selfpipe[1], "", 1); }
+ 
+-void runsv(int no, char *name) {
++static void runsv(int no,char *name) {
+   int pid;
+-
+   if ((pid =fork()) == -1) {
+-    warn("unable to fork for ", name);
++    logline(WARNING,"unable to fork for ",name);
+     return;
+   }
+   if (pid == 0) {
+-    /* child */
+-    char *prog[3];
+-
+-    prog[0] ="runsv";
+-    prog[1] =name;
+-    prog[2] =0;
+-    sig_uncatch(sig_hangup);
+-    sig_unblock(sig_hangup);
+-    sig_uncatch(sig_term);
+-    sig_unblock(sig_term);
+-    sig_uncatch(sig_child);
+-    sig_unblock(sig_child);
+-    if (pgrp) setsid();
+-    pathexec_run(*prog, prog, (char* const*)environ);
+-    fatal("unable to start runsv ", name);
++    if (setpgid(0,0) || chdir(name)) _exit(111);
++    shell("./run",environment);
+   }
+   sv[no].pid =pid;
+ }
+ 
+-void runsvdir() {
+-  DIR *dir;
+-  direntry *d;
++static void runsvdir(void) {
+   int i;
+-  struct stat s;
+-
+-  if (! (dir =opendir("."))) {
+-    warn("unable to open directory ", svdir);
++  int count=syscall(SYS_LIST_NAMES,".",names,128);
++  if (count<0 || count==128) {
++    logline(WARNING,"cannot scan service directory","");
+     return;
+   }
+   for (i =0; i < svnum; i++) sv[i].isgone =1;
+-  errno =0;
+-  while ((d =readdir(dir))) {
+-    if (d->d_name[0] == '.') continue;
+-    if (stat(d->d_name, &s) == -1) {
+-      warn("unable to stat ", d->d_name);
+-      errno =0;
+-      continue;
+-    }
+-    if (! S_ISDIR(s.st_mode)) continue;
++  for (int n=0;n<count;n++) {
++    char *name=names[n];
++    if (!enabled(name)) continue;
+     for (i =0; i < svnum; i++) {
+-      if ((sv[i].ino == s.st_ino) && (sv[i].dev == s.st_dev)) {
++      if (!strcmp(sv[i].name,name)) {
+         sv[i].isgone =0;
+-        if (! sv[i].pid) runsv(i, d->d_name);
++        if (! sv[i].pid) runsv(i, name);
+         break;
+       }
+     }
+     if (i == svnum) {
+       /* new service */
+       if (svnum >= MAXSERVICES) {
+-        warn3x("unable to start runsv ", d->d_name, ": too many services.");
++        logline(WARNING,"too many services: ",name);
+         continue;
+       }
+-      sv[i].ino =s.st_ino;
+-      sv[i].dev =s.st_dev;
++      memcpy(sv[i].name,name,strlen(name)+1);
+       sv[i].pid =0;
+       sv[i].isgone =0;
+       svnum++;
+-      runsv(i, d->d_name);
+-      check =1;
++      runsv(i, name);
+     }
+   }
+-  if (errno) {
+-    warn("unable to read directory ", svdir);
+-    closedir(dir);
+-    check =1;
+-    return;
+-  }
+-  closedir(dir);
+ 
+   /* SIGTERM removed runsv's */
+   for (i =0; i < svnum; i++) {
+     if (! sv[i].isgone) continue;
+-    if (sv[i].pid) kill(sv[i].pid, SIGTERM);
++    if (sv[i].pid) kill(-sv[i].pid, SIGTERM);
+     sv[i--] =sv[--svnum];
+-    check =1;
+   }
+ }
+ 
+-int setup_log() {
+-  if ((rploglen =str_len(rplog)) < 7) {
+-    warn3x("log must have at least seven characters.", 0, 0);
+-    return(0);
+-  }
+-  rplog +=5; rploglen -=5;
+-  if (pipe(logpipe) == -1) {
+-    warn3x("unable to create pipe for log.", 0, 0);
+-    return(-1);
+-  }
+-  coe(logpipe[1]);
+-  coe(logpipe[0]);
+-  ndelay_on(logpipe[0]);
+-  ndelay_on(logpipe[1]);
+-  if (fd_move(2, logpipe[1]) == -1) {
+-    warn3x("unable to set filedescriptor for log.", 0, 0);
+-    return(-1);
+-  }
+-  io[IONUM].fd =logpipe[0];
+-  io[IONUM].events =IOPAUSE_READ;
+-  taia_now(&stamplog);
+-  return(1);
+-}
+-#ifdef HASINOTIFY
+-unsigned int watch_inotify() {
+-  int w;
+-
+-  if ((w =inotify_add_watch(io[1].fd, svdir, IN_DONT_FOLLOW|
+-          IN_DELETE_SELF|IN_MOVE_SELF)) == -1)
+-    return(0);
+-  if (watch[0] != w) inotify_rm_watch(io[1].fd, watch[0]);
+-  watch[0] =w;
+-  if ((w =inotify_add_watch(io[1].fd, svdir,
+-          IN_DELETE_SELF|IN_MOVE_SELF|IN_CREATE|IN_DELETE|IN_MOVE)) == -1)
+-    return(0);
+-  if (watch[1] != w) inotify_rm_watch(io[1].fd, watch[1]);
+-  watch[1] =w;
+-  if (watch[0] != watch[1]) {
+-    if ((w =readlink(svdir, inbuf, BUFSIZE)) != -1) {
+-      if (w < BUFSIZE) {
+-        inbuf[w] =0;
+-        if (*inbuf == '/') {
+-          if ((w =inotify_add_watch(io[1].fd, inbuf, IN_DONT_FOLLOW|
+-                  IN_MASK_ADD|IN_DELETE_SELF|IN_MOVE_SELF)) == -1)
+-            return(0);
+-          if (watch[2] == w) return(1);
+-          if (watch[2] != -1) inotify_rm_watch(io[1].fd, watch[2]);
+-          watch[2] =(watch[1] == w) ? -1 : w;
+-          return(1);
+-        }
+-      }
+-      else
+-        warn3x("unable to readlink ", svdir, ": name too long");
+-    }
+-    else
+-      if (errno != EINVAL) warn("unable to readlink ", svdir);
+-  }
+-  if (watch[2] != -1) inotify_rm_watch(io[1].fd, watch[2]);
+-  watch[2] =-1;
+-  return(1);
+-}
+-#endif
+-
+-int main(int argc, char **argv) {
+-  struct stat s;
+-  time_t mtime =0;
+-  int wstat;
+-  int curdir;
+-  int pid;
+-  struct taia deadline;
+-  struct taia now;
+-  struct taia stampcheck;
+-  char ch;
+-  int i;
+-
+-  progname =*argv++;
+-  if (! argv || ! *argv) usage();
+-  if (**argv == '-') {
+-    switch (*(*argv +1)) {
+-    case 'P': pgrp =1;
+-    case '-': ++argv;
+-    }
+-    if (! argv || ! *argv) usage();
+-  }
+-  svdir =*argv++;
+-
+-  if (pipe(selfpipe) == -1) fatal("unable to create selfpipe", 0);
+-  coe(selfpipe[0]);
+-  coe(selfpipe[1]);
+-  ndelay_on(selfpipe[0]);
+-  ndelay_on(selfpipe[1]);
+-  io[0].fd =selfpipe[0];
+-  io[0].events =IOPAUSE_READ;
+-
+-  if (argv && *argv) {
+-    rplog =*argv;
+-    if (setup_log() != 1) {
+-      rplog =0;
+-      warn3x("log service disabled.", 0, 0);
+-    }
+-  }
+-  if ((curdir =open_read(".")) == -1) 
+-    fatal("unable to open current directory", 0);
+-  coe(curdir);
+-#ifdef HASINOTIFY
+-  if ((io[1].fd =inotify_init()) == -1)
+-    fatal("unable to initialize inotify instance", 0);
+-  coe(io[1].fd);
+-  ndelay_on(io[1].fd);
+-  io[1].events =IOPAUSE_READ;
+-  if ((watch[0] =inotify_add_watch(io[1].fd, svdir, IN_DONT_FOLLOW|
+-          IN_DELETE_SELF|IN_MOVE_SELF)) == -1)
+-    fatal("unable to add watch to inotify instance", 0);
+-  if ((watch[1] =inotify_add_watch(io[1].fd, svdir,
+-          IN_DELETE_SELF|IN_MOVE_SELF|IN_CREATE|IN_DELETE|IN_MOVE)) == -1)
+-    fatal("unable to add watch to inotify instance", 0);
+-  watch[2] =-1;
+-#endif
+-  sig_block(sig_term);
+-  sig_catch(sig_term, s_term);
+-  sig_block(sig_hangup);
+-  sig_catch(sig_hangup, s_hangup);
+-  sig_block(sig_child);
+-  sig_catch(sig_child, s_child);
+-  taia_now(&stampcheck);
+-
++int main(int argc,char **argv,char **env) {
++  if (argc!=2 || getuid() || chdir(argv[1])) return 111;
++  environment=env;
+   for (;;) {
+-    /* collect children */
+-    for (;;) {
+-      if ((pid =wait_nohang(&wstat)) <= 0) break;
+-      for (i =0; i < svnum; i++) {
+-        if (pid == sv[i].pid) {
+-          /* runsv has gone */
+-          sv[i].pid =0;
+-          check =1;
+-          break;
+-        }
++    int pid,status;
++    while ((pid=wait_nohang(&status))>0) {
++      for (int i=0;i<svnum;i++) if (sv[i].pid==pid) {
++        kill(-pid,SIGKILL);
++        sv[i].pid=0;
+       }
+     }
+-
+-    taia_now(&now);
+-    if (now.sec.x < (stampcheck.sec.x -3)) {
+-      /* time warp */
+-      warn3x("time warp: resetting time stamp.", 0, 0);
+-      taia_now(&stampcheck);
+-      taia_now(&now);
+-      if (rplog) taia_now(&stamplog);
+-    }
+-    if (taia_less(&now, &stampcheck) == 0) {
+-      /* wait at least a second */
+-      taia_uint(&deadline, 1);
+-      taia_add(&stampcheck, &now, &deadline);
+-      
+-      if (stat(svdir, &s) != -1) {
+-        if (check || \
+-            s.st_mtime != mtime || s.st_ino != ino || s.st_dev != dev) {
+-          /* svdir modified */
+-#ifdef HASINOTIFY
+-          if (!watch_inotify())
+-            warn("unable to add watch to inotify instance", 0);
+-#endif
+-          if (chdir(svdir) != -1) {
+-            mtime =s.st_mtime;
+-            dev =s.st_dev;
+-            ino =s.st_ino;
+-            check =0;
+-            runsvdir();
+-            while (fchdir(curdir) == -1) {
+-              warn("unable to change directory, pausing", 0);
+-              sleep(5);
+-            }
+-          }
+-          else
+-            warn("unable to change directory to ", svdir);
+-        }
+-      }
+-      else
+-        warn("unable to stat ", svdir);
+-    }
+-
+-    if (rplog)
+-      if (taia_less(&now, &stamplog) == 0) {
+-        for (i =1; i < rploglen; i++) rplog[i -1] =rplog[i];
+-        rplog[rploglen -1] ='.';
+-        taia_uint(&deadline, 900);
+-        taia_add(&stamplog, &now, &deadline);
+-      }
+-    taia_uint(&deadline, check ? 1 : 5);
+-    taia_add(&deadline, &now, &deadline);
+-    if (rplog && taia_less(&stamplog, &deadline)) deadline =stamplog;
+-
+-    sig_unblock(sig_hangup);
+-    sig_unblock(sig_term);
+-    sig_unblock(sig_child);
+-    iopause(io, IONUM + (rplog ? 1 : 0), &deadline, &now);
+-    sig_block(sig_child);
+-    sig_block(sig_term);
+-    sig_block(sig_hangup);
+-
+-    if (io[0].revents) while (read(selfpipe[0], &ch, 1) == 1) {}
+-#ifdef HASINOTIFY
+-    if (io[1].revents) {
+-      check =1;
+-      while (read(io[1].fd, inbuf, sizeof(inbuf)) > 0) {}
+-    }
+-#endif
+-    if (rplog && io[IONUM].revents)
+-      while ((i =read(logpipe[0], inbuf, BUFSIZE)) > 0) {
+-        int j;
+-        if (i < rploglen)
+-          for (j =0; j < rploglen -i; ++j) rplog[j] =rplog[j +i];
+-        j =(i > rploglen) ? rploglen : i;
+-        byte_copy(rplog +rploglen -j, j, inbuf +i -j);
+-      }
+-
+-    switch(exitsoon) {
+-    case 1:
+-      _exit(0);
+-    case 2:
+-      for (i =0; i < svnum; i++) if (sv[i].pid) kill(sv[i].pid, SIGTERM);
+-      _exit(111);
+-    }
++    if (syscall(SYS_INIT,2)>0) break;
++    runsvdir();
++    sleep(1);
+   }
+-  /* not reached */
+-  _exit(0);
++  for (int i=0;i<svnum;i++) if (sv[i].pid) kill(-sv[i].pid,SIGTERM);
++  sleep(1);
++  for (int i=0;i<svnum;i++) if (sv[i].pid) kill(-sv[i].pid,SIGKILL);
++  return 0;
+ }

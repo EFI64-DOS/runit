@@ -1,0 +1,1 @@
+exec /bin/RUNSVDIR.EXE /etc/service

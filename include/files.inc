@@ -1,0 +1,6 @@
+"/bin/RUNIT.EXE",
+"/bin/RUNSVDIR.EXE",
+"/etc/runit/1",
+"/etc/runit/2",
+"/etc/runit/3",
+"/etc/service/tty1/run",
