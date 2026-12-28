@@ -13,3 +13,7 @@ The boot image and Setup share the required paths in include/files.inc. Install 
 On a writable installation, create /etc/service/NAME/run as a shell script containing an absolute foreground command such as `exec /bin/MYDAEMON.EXE`. The working directory is the service directory. Services run as root. Protect scripts and parent directories from untrusted writes. Create /etc/service/NAME/down to send SIGTERM to the process group and disable restarts. Remove down to start again.
 
 The EDOS runsvdir port directly supervises up to 24 services. It rescans once per second, ignores hidden entries and requires fewer than 128 directory entries. Separate runsv processes, sv control FIFOs and log subservices are outside this port. Additional virtual terminals still start on demand in the kernel.
+
+## License
+
+Original EFI64-DOS contributions use [GPL-2.0-only OR GPL-3.0-or-later](LICENSE), subject to the exceptions listed there.
