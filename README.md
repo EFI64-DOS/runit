@@ -7,7 +7,7 @@ Build from the workspace with `cmake --build cmake-build-debug --target bootdisk
 The boot image and Setup share the required paths in include/files.inc. Install these with the matching kernel, Bash and LOGIN.EXE. PID 1 collects orphans and runs three Bash shell scripts in order.
 
 * /etc/runit/1 runs once. A crash or exit status 100 skips supervision and goes to shutdown.
-* /etc/runit/2 executes RUNSVDIR.EXE. PID 1 restarts this stage after a crash or failed exit. The tty1 service claims the console and runs login if accounts exist. Otherwise it opens a root shell. Configure credentials before sharing the machine.
+* /etc/runit/2 executes RUNSVDIR.EXE. PID 1 restarts this stage after a crash or failed exit. The tty1 service claims the console and always runs LOGIN.EXE. Secondary virtual terminals require the same authentication. Logging out returns to login.
 * /etc/runit/3 runs before reset. Request an orderly reboot with `runit reboot` as root.
 
 On a writable installation, create /etc/service/NAME/run as a shell script containing an absolute foreground command such as `exec /bin/MYDAEMON.EXE`. The working directory is the service directory. Services run as root. Protect scripts and parent directories from untrusted writes. Create /etc/service/NAME/down to send SIGTERM to the process group and disable restarts. Remove down to start again.

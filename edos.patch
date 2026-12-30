@@ -31,7 +31,7 @@
 +    if (strcmp(argv[1],"console")) return 100;
 +    int login=syscall(SYS_INIT,0);
 +    if (login<0 || chdir("/")) return 111;
-+    char *args[]={login?"/bin/LOGIN.EXE":"/bin/sh.exe",NULL};
++    char *args[]={"/bin/LOGIN.EXE",NULL};
 +    execve(args[0],args,env);
 +    logline(FATAL,"cannot start ",args[0]);
 +    return 111;
