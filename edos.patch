@@ -523,7 +523,7 @@
 -    pathexec_run(*prog, prog, (char* const*)environ);
 -    fatal("unable to start runsv ", name);
 +    if (setpgid(0,0) || chdir(name)) _exit(111);
-+    shell("./run",environment);
++    service_log(name); shell("./run",environment);
    }
    sv[no].pid =pid;
  }
@@ -744,7 +744,7 @@
 +    while ((pid=wait_nohang(&status))>0) {
 +      for (int i=0;i<svnum;i++) if (sv[i].pid==pid) {
 +        kill(-pid,SIGKILL);
-+        sv[i].pid=0;
++        logline(INFO,"exited ",sv[i].name); sv[i].pid=0;
        }
      }
 -
@@ -830,7 +830,7 @@
 -      for (i =0; i < svnum; i++) if (sv[i].pid) kill(sv[i].pid, SIGTERM);
 -      _exit(111);
 -    }
-+    if (syscall(SYS_INIT,2)>0) break;
++    kernel_log(); if (syscall(SYS_INIT,2)>0) break;
 +    runsvdir();
 +    sleep(1);
    }

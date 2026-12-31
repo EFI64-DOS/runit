@@ -7,6 +7,8 @@
 #include <signal.h>
 #include "syscall.h"
 #include "wait.h"
+void service_log(const char *name);
+void kernel_log(void);
 #define INFO "- runit: "
 #define WARNING "- runit: warning: "
 #define FATAL "- runit: fatal: "

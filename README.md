@@ -17,3 +17,19 @@ The EDOS runsvdir port directly supervises up to 24 services. It rescans once pe
 ## License
 
 Original EFI64-DOS contributions use [GPL-2.0-only OR GPL-3.0-or-later](LICENSE), subject to the exceptions listed there.
+
+## Persistent logs
+
+On writable root filesystems, init creates `/var/log/journal` with mode
+0700. The supervisor copies the kernel message ring to `kernel.log`
+without consuming `/proc/kmsg`. It records service starts and exits in
+`runit.log`. The alternative systemd manager uses `systemd.log`.
+Non-console services inherit a per-service log for stdout and stderr.
+Console login sessions keep their own terminals.
+
+Log files are created with mode 0600. At 1 MiB the next open rotates the
+file to a single `.1` backup. Long-running services retain an open file
+until restart and can exceed this size. Logs are best effort. Read-only
+media cannot persist them, and a burst larger than the kernel ring can
+overwrite messages between polls. A supervisor restart can repeat recent
+kernel messages.

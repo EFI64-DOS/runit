@@ -10,7 +10,7 @@ foreach(program runit runsvdir)
     string(TOUPPER "${program}" exe)
     add_executable(${exe}.EXE "${port}/src/${program}.c" src/platform.c
         upstream/src/wait_nohang.c upstream/src/wait_pid.c)
-    target_include_directories(${exe}.EXE PRIVATE include upstream/src)
+    target_include_directories(${exe}.EXE PRIVATE include upstream/src "${EFI64DOS_WORKSPACE}/shared/include")
     target_link_libraries(${exe}.EXE PRIVATE musl-init)
     add_dependencies(${exe}.EXE host-tcc)
 endforeach()
